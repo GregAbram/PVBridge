@@ -59,7 +59,8 @@ With ParaView, pvbridge and a DataManager on this machine:
   as one on a GPU.
 - `--voice` for the spoken replies (macOS `say`).
 
-**ParaView on another machine**, for example a TACC compute node:
+**ParaView on another machine**, for example a TACC compute node (the whole
+setup, with the node's dm and the tunnel, is in `../TACC.md`):
 - point `PVBRIDGE_URL` at its pvbridge, through a tunnel;
 - pass `--config remote-ls6.json` so the helpers use that machine's paths
   (pvbatch, `bake.py`, `dm_probe`, the DMLink plugin, data folders);
