@@ -1,52 +1,134 @@
-# pvbridge voice: talk to a live ParaView GUI
+# pvbridge voice: talk to a live ParaView
 
-Built 2026-11-20. Standard-library Python only (3.9+). Needs pvbridge running in the ParaView GUI (see `../HANDOFF.md`).
+Ask in plain speech ("slice the plume at x 200", "streamlines from that line",
+"bake it as fire smoke"), and a language model changes the running ParaView.
+The new geometry goes from ParaView through the DataManager to every app
+following the state: PVAR on the headset, the Unity examples on a desktop.
+
+Standard-library Python (3.9+), plus Whisper for speech. ParaView must be
+running with pvbridge started (see `../HANDOFF.md`) and the DMLink plugin. For
+how this fits into the whole system, see `OVERVIEW.md` in the DataManager
+repository; the design is in `../SPEC-pvlink-voice.md`.
+
+```
+ headset (PVAR: hold X)  --WAV-->  nli_server.py :9030  --HTTP-->  LLM (models.json)
+ or talk.py (Mac mic)    --text->    Whisper, nli.py       <-tool calls: run_paraview(code)
+                         <-reply+WAV-                  --pvbridge :9020-->  ParaView GUI
+                                                                             + DMLink --> dm
+```
+
+## Files
 
 | File | What it is |
 |---|---|
-| `pvagent.py` | The agent: one tool (`run_paraview` → `pvsend`, optional screenshot), the tool-use loop, and backends for Claude (`anthropic`), any OpenAI-compatible server (`openai`: Ollama, LM Studio, vLLM), and `reference` (no model, used to self-check the tests). Also a typed interface. |
-| `models.json` | Named model configs. `local` points at the Windows 4090 box: set its IP and model. |
-| `system_prompt.md` | What every model is told: how to work, how to reply (spoken, short), and verified ParaView 6.1 snippets and quirks. The same for all models, so the comparison is fair. |
-| `pvvoice.py` | Voice front end: push-to-talk in the terminal (Enter / Enter), ffmpeg recording, Whisper speech-to-text (local worker or HTTP server), macOS `say` for replies. |
-| `stt_whisper.py` | Persistent local Whisper worker (runs under `/usr/bin/python3`, which has `openai-whisper`). |
-| `tests/cases.py` | 37 test cases: spoken-style requests with automatic checks run inside ParaView, or regexes on the spoken answer. |
-| `run_tests.py` | Runs the cases against one or more models and prints a comparison table. |
-| `results/` | One JSON per run: every request, the code each model ran, its reply, and the check outcome. |
+| `nli_server.py` | The voice service (port 9030): speech or text in, reply and spoken WAV out. Used by PVAR's hold-to-talk and by `talk.py --server`. |
+| `nli.py` | The natural-language interface: a snapshot of ParaView, the model call, tool calls, a snapshot again. Each request is one labelled step on ParaView's undo stack. Also a typed console (`nli.py -m <model>`). |
+| `pvagent.py` | The tool loop and model backends: Anthropic, any OpenAI-compatible server, and `reference` (no model, for the tests). The model has one tool, `run_paraview(code, screenshot)`. Loads `~/.pvbridge/keys.env`. |
+| `pvlink.py` | The `pvl_*` helpers the model calls inside ParaView: show, hide, colour, create, derive, streamlines, set, rename, animate and sweep, items and describe, save, bake and bake status, undo, find data. Sent into ParaView whenever they change. |
+| `system_prompt_pvlink.md` | What the model is told: how to work with the helpers, when to ask (for example which object seeds streamlines), how to reply (short, spoken). Reread on every request, so edits apply at once. |
+| `filters.md` | Notes on ParaView filters and plugins (such as the Molar Point Sampler) for the prompt. |
+| `models.json` | Named models. `sn-gptoss120` (gpt-oss-120b on TACC's Sagebrush endpoint, `SAMBANOVA_API_KEY`) is the default; others are there to compare. |
+| `bake.py` | The bake, run by `pvl_bake` in a background `pvbatch`: every time step of the saved state written to the DataManager as a project `GDA/<name>` and state `GDA-<name>`, each confirmed with `dm_probe`. |
+| `remote-ls6.json` | A `--config` for ParaView on a TACC ls6 node: the ParaView-side paths there. |
+| `talk.py` | A Mac's microphone and speaker instead of the headset's: hands-free with a trigger word, or push-to-talk. |
+| `listen.py`, `stt_whisper.py` | Microphone capture with voice-activity detection, and the local Whisper worker. |
+| `pvvoice.py`, `system_prompt.md`, `run_tests.py`, `tests/`, `results/` | The first voice front end and its model-comparison tests (below). |
 
-## Use
+## Keys
+
+`~/.pvbridge/keys.env` (mode 600), never in the repository:
+- `PVBRIDGE_TOKEN`: pvbridge's token (ParaView side).
+- `NLI_TOKEN`: the voice service's token. It's created on first start if
+  missing; PVAR's `pvar_voice.json` and `talk.py` use it.
+- `SAMBANOVA_API_KEY` (TACC's endpoint), or `ANTHROPIC_API_KEY` for Claude
+  models.
+
+## Running the voice service
+
+With ParaView, pvbridge and a DataManager on this machine:
 
 ```bash
-export ANTHROPIC_API_KEY=...            # for opus / sonnet / haiku
-~/pvbridge/voice/pvvoice.py             # talk (model opus by default)
-~/pvbridge/voice/pvvoice.py -m local    # talk to the 4090 model
-~/pvbridge/voice/pvagent.py -m opus "colour by smoke"   # typed, one request
+~/pvbridge/voice/nli_server.py -m sn-gptoss120 --dm <dm host>
 ```
 
-The first time you record, macOS asks for microphone access for the terminal app.
+- `--dm host[:port]`: the DataManager that DMLink writes to, as ParaView's
+  machine sees it.
+- `--listen` (default `0.0.0.0:9030`).
+- `--stt local` (Whisper `base.en` by default, `--stt-model small.en` for
+  better accuracy) or `--stt http://host:port/v1` for a Whisper server, such
+  as one on a GPU.
+- `--voice` for the spoken replies (macOS `say`).
 
-## Test and compare models
+**ParaView on another machine**, for example a TACC compute node:
+- point `PVBRIDGE_URL` at its pvbridge, through a tunnel;
+- pass `--config remote-ls6.json` so the helpers use that machine's paths
+  (pvbatch, `bake.py`, `dm_probe`, the DMLink plugin, data folders);
+- pass `--dm 127.0.0.1:9010` for the node's own dm.
+
+```bash
+PVBRIDGE_URL=http://127.0.0.1:9120 ~/pvbridge/voice/nli_server.py -m sn-gptoss120 \
+    --dm 127.0.0.1:9010 --config remote-ls6.json
+```
+
+**Endpoints** (all need `Authorization: Bearer <NLI_TOKEN>`):
+
+| Endpoint | What it does |
+|---|---|
+| `POST /ask` | A request: JSON text, or a WAV body. Returns `heard`, `reply` and `pending_question`, plus `audio_url` when speech was asked for. |
+| `GET /audio/<id>.wav` | The spoken reply. |
+| `GET /progress/<request_id>` | Thinking, running or done, with the current step. |
+| `POST /cancel` | Stop after the current step. |
+| `GET /vocabulary` | Object and variable names, as Whisper hints. |
+| `POST /reset` | Forget the conversation; ParaView is untouched. |
+| `GET /status` | The model, the DataManager, and whether it's busy. |
+
+Saying "cancel" discards an utterance, and "new conversation" clears the
+model's memory.
+
+## Front ends
+
+- **The headset:** PVAR's hold-**X** (see PVAR's README). It reads
+  `pvar_voice.json` (service URL, `NLI_TOKEN`, button) from its files folder.
+  Audio goes to the service, and the reply shows in the view and is spoken.
+- **The Mac:** with the service running, `talk.py --server` listens all the
+  time and sends what follows the trigger word "please" ("please, show the
+  slice"). Saying just "please" opens the next sentence. `--ptt` switches to
+  push-to-talk with Enter. `--mic` picks the input device (0: the built-in
+  microphone), and `--debug` shows what Whisper heard and ignored.
+- **Typed:** `nli.py -m sn-gptoss120`.
+
+## Bakes
+
+"Bake it as fire smoke" runs `pvl_bake("fire smoke")`. It saves the ParaView
+state to `vis_dir`, then a background `pvbatch bake.py` steps through every
+time step and writes each to the DataManager. `pvl_bake_status` reports
+progress, and the log is `<vis_dir>/<name>.bake.log`. The result is a project
+and state of its own, which any app can play at full speed. A cache only holds
+the time steps that have been shown, so to keep a whole bake somewhere else,
+copy its project folder and `.states/GDA-<name>.json` into that store.
+
+## Comparing models (the first front end)
+
+`pvvoice.py`, `system_prompt.md` and the tests come from the first,
+push-to-talk version, and are still useful for comparing models:
 
 ```bash
 ~/pvbridge/voice/run_tests.py -m reference          # should be all PASS: proves the cases
-~/pvbridge/voice/run_tests.py -m opus -m local      # compare
+~/pvbridge/voice/run_tests.py -m opus -m sn-gptoss120
 ~/pvbridge/voice/run_tests.py --report              # table of all saved runs
 ```
 
-**The test run takes over ParaView**: before every case it deletes the whole pipeline, colour maps and animation tracks, and loads the case's data (the plume particles or a Wavelet). Your state is saved first to `~/.pvbridge/testout/backup-<time>.pvsm`; get it back with File > Load State.
+**The tests take over ParaView**: before every case they delete the pipeline,
+colour maps and animation tracks, and load the case's data. Your state is
+saved first to `~/.pvbridge/testout/backup-<time>.pvsm`. The 37 cases cover
+basic properties, colour maps, filters, camera, animation, questions about the
+data, and two-turn conversations.
 
-Categories: `basic` (one property), `intermediate` (colour maps, filters, camera, annotations), `hard` (animation tracks, camera orbit, saving files), `answer` (questions about the data, checked against the spoken reply), `multi` (two-turn conversations that depend on context).
+## Known limits
 
-## The Windows 4090 box
-
-Run the model server there and point `models.json` → `local` at it:
-- **Ollama for Windows**: `ollama pull <model>`, set `OLLAMA_HOST=0.0.0.0` so it listens on the LAN, allow port 11434 in the Windows firewall for the LAN only. `base_url` is `http://<ip>:11434/v1`.
-- **Models that fit 24 GB**: about 30B parameters at 4-bit (e.g. Qwen2.5-Coder-32B), or mixture-of-experts models of similar total size, which answer faster. Set `"vision": true` only for a model that accepts images.
-- **Speech-to-text on the GPU too** (optional): an OpenAI-compatible Whisper server (e.g. speaches / faster-whisper-server), then `pvvoice.py --stt http://<ip>:8000/v1 --stt-model <its model id>`.
-- These servers have no authentication: keep them on the LAN or use an ssh tunnel (`ssh -L 11434:localhost:11434 windows`, then `base_url` `http://localhost:11434/v1`).
-
-## Design notes
-
-- Old screenshots are dropped from the conversation (only the latest is kept), and the Claude system prompt and tool are prompt-cached, to keep each turn fast.
-- At most 10 tool calls per request.
-- The system prompt asks the model to confirm before deleting, loading data, or slow operations. That is a prompt rule, not enforced in code.
-- ParaView's own errors and warnings (Output Messages) are still not reported back to the model; see open item 1 in `../HANDOFF.md`. This hurts weaker models most.
+- ParaView's own errors and warnings (Output Messages) aren't reported back to
+  the model.
+- The prompt asks the model to confirm before deleting, loading data or slow
+  operations. That's a prompt rule, not enforced in code.
+- Spoken replies use macOS `say`, so the service runs on a Mac.
+  `../HANDOFF-windows.md` covers moving it to Windows, with GPU Whisper.
