@@ -33,12 +33,9 @@ for the voice service, `voice/README.md`.
 
 On a login node, in `$WORK`:
 
-1. **The DataManager.** The repository is private, so clone it with an ssh key
-   that GitHub knows. If there isn't one on ls6, make a git bundle at home and
-   copy it over:
+1. **The DataManager.** The repository is public, so clone it directly:
    ```bash
-   git bundle create dm.bundle main            # at home
-   git clone dm.bundle DataManager             # on ls6
+   git clone https://github.com/GregAbram/DataManager.git
    ```
    Build it with gcc 13 and a static C++ runtime. With the system compiler,
    CMake picks an old `c++`, and `std::filesystem` fails to link.

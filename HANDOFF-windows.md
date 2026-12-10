@@ -60,7 +60,7 @@ Each app has `Tools > <App> > Build Quest APK`, or in batch mode:
 ```
 "C:\Program Files\Unity\Hub\Editor\6000.3.10f1\Editor\Unity.exe" -batchmode -quit -projectPath C:\Users\gda\Unity\PVAR -buildTarget Android -executeMethod PVARApp.BuildQuest -logFile C:\Users\gda\pvar-build.log
 ```
-(`SurveyApp.BuildQuest`, `ABRARApp.BuildQuest`, …). The APK goes to `<project>\Builds\Quest\<App>.apk`; install with `adb install -r`. **Check the log for `Quest build Succeeded` before installing.** A batch build can't run while the project is open in the editor. Packages from the private DataManager repo download only when git can authenticate.
+(`SurveyApp.BuildQuest`, `ABRARApp.BuildQuest`, …). The APK goes to `<project>\Builds\Quest\<App>.apk`; install with `adb install -r`. **Check the log for `Quest build Succeeded` before installing.** A batch build can't run while the project is open in the editor. DataManager is public, so its packages download with no authentication, in batch builds too.
 
 ### DataManager build
 `C:\Users\gda\DataManager-cache` (branch main, a784dd2; a git worktree of `C:\Users\gda\DataManager`) builds with `build-win.bat` (vcvars64 + CMake/Ninja). The installed server is `C:\Users\gda\DataManager\build-win\dm.exe` (previous one kept as `dm.exe.afc7239`). Android builds need the junction `C:\Users\gda\ndk-r27c` → Unity's NDK (the spaced path breaks CMake).
@@ -79,7 +79,7 @@ No dm is running right now. Processes started from ssh die with the session; fro
 
 | Repo | Here | State |
 |---|---|---|
-| **DataManager** (private) | `C:\Users\gda\DataManager` (still on old local branch `pvlink-points`, with the user's PVLink example edits: OpenXR settings, packages-lock) and its worktree `DataManager-cache` (main) | `main` = a784dd2, the only branch. Its `origin/*` refs here are stale; `git fetch` once |
+| **DataManager** (public since 2026-12-10) | `C:\Users\gda\DataManager` (still on old local branch `pvlink-points`, with the user's PVLink example edits: OpenXR settings, packages-lock) and its worktree `DataManager-cache` (main) | `main` = a784dd2, the only branch. Its `origin/*` refs here are stale; `git fetch` once |
 | **PVBridge** | not cloned here | `main` = 1eb425c. Clone it for section 6 |
 | **PVPlugins** | not cloned here | ParaView plugins MolarPointSampler, AdvectionSampler, the fire-plume generator |
 | **PVAR** | `C:\Users\gda\Unity\PVAR`, branch `voice` | `main` = `voice` = fd526de: AprilTags 0.8.0, DataManager a784dd2, data at (0, 1.4, −2) in the room_base frame. Uncommitted: Unity/Oculus settings churn (user's) |
